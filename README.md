@@ -123,6 +123,40 @@ Copy [`config.example.json`](config.example.json) to `config.json` and customize
 
 ---
 
+## Using Other Agents (Claude Code, Codex, Gemini CLI, OpenCode)
+
+Because the backend speaks the standard **Agent Client Protocol (ACP)** over stdin/stdout JSON-RPC 2.0, you are **not locked into `agy`** — any agent with native ACP support or an ACP adapter can be plugged into `config.json` with zero code changes:
+
+| Agent | Setup | `"cmd"` in `config.json` |
+| --- | --- | --- |
+| **Antigravity (`agy`)** | Native ACP support | `["agy", "acp"]` |
+| **Claude Code** | `npm install -g @agentclientprotocol/claude-agent-acp` | `["claude-agent-acp"]` |
+| **Codex CLI** | `npm install -g @agentclientprotocol/codex-acp` | `["codex-acp"]` |
+| **Gemini CLI** | Native ACP support | `["gemini", "--acp"]` |
+| **OpenCode** | Native ACP support | `["opencode", "acp"]` |
+
+For example, to add a local Claude Code tab in `config.json`:
+
+```json
+{
+  "id": "claude-local",
+  "label": "Claude Code",
+  "subtitle": "claude · Local Host",
+  "accent": "#f59e0b",
+  "cmd": ["claude-agent-acp"],
+  "default_cwd": "/home/youruser/projects",
+  "quick_cwds": ["/home/youruser/projects"]
+}
+```
+
+### Notes for Non-AGY Agents
+
+- **Remote SSH hosts:** Prepend `["ssh", "-o", "BatchMode=yes", "hostname", ...]` and specify the full path to the binary (e.g., `/home/youruser/.npm-global/bin/claude-agent-acp`) if your non-interactive SSH shell does not load `nvm`/npm into `PATH`.
+- **Saved session listing:** Not all ACP adapters implement the optional `session/list` method yet. Starting new chats, streaming output, tool calls, and interactive permission prompts still work normally; older sessions simply won't populate in the sidebar.
+- **Model/mode selectors:** The topbar dropdowns populate automatically when an agent advertises ACP `configOptions` and auto-hide cleanly if an adapter does not expose them.
+
+---
+
 ## Deploying as a `systemd` User Service
 
 An example unit is provided in [`deploy/agy-portal.service.example`](deploy/agy-portal.service.example):
