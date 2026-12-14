@@ -1,0 +1,15 @@
+[Unit]
+Description=AGY & Ollama Web Portal (Antigravity ACP + Ollama)
+After=network-online.target
+
+[Service]
+Type=simple
+# Replace /home/youruser/agy-portal with the path where you cloned this repo
+WorkingDirectory=/home/youruser/agy-portal
+Environment=PATH=/home/youruser/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/youruser/agy-portal/venv/bin/uvicorn backend.app:app --host 127.0.0.1 --port 8225 --ws-ping-interval 30 --ws-ping-timeout 30
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

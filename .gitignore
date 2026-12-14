@@ -1,0 +1,25 @@
+# Virtual environments & Python bytecode
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Personal configuration & runtime database (never commit!)
+config.json
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Environment & local overrides
+.env
+.env.*
+
+# Editor / OS clutter
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo

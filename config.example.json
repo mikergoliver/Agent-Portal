@@ -1,0 +1,52 @@
+{
+  "portal": {
+    "title": "AGY & Ollama Portal",
+    "subtitle": "Self-hosted AI Control Plane"
+  },
+  "server": {
+    "bind_host": "127.0.0.1",
+    "bind_port": 8225
+  },
+  "ollama": {
+    "enabled": true,
+    "base_url": "http://127.0.0.1:11434",
+    "label": "Ollama Local",
+    "subtitle": "Local LLM Chat",
+    "accent": "#34d399"
+  },
+  "acp_hosts": [
+    {
+      "id": "local",
+      "label": "local",
+      "subtitle": "agy · Local Host",
+      "accent": "#38bdf8",
+      "cmd": ["agy", "acp"],
+      "default_cwd": "/home/youruser",
+      "quick_cwds": [
+        "/home/youruser",
+        "/home/youruser/projects"
+      ]
+    },
+    {
+      "id": "gpu-box",
+      "label": "gpu-box",
+      "subtitle": "agy · Remote SSH Host",
+      "accent": "#a78bfa",
+      "cmd": [
+        "ssh",
+        "-o", "BatchMode=yes",
+        "-o", "ServerAliveInterval=30",
+        "-o", "ServerAliveCountMax=3",
+        "-o", "ConnectTimeout=10",
+        "gpu-box",
+        "~/.local/bin/agy",
+        "acp"
+      ],
+      "default_cwd": "/home/youruser",
+      "quick_cwds": [
+        "/home/youruser",
+        "/home/youruser/docker"
+      ]
+    }
+  ]
+}

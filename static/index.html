@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0b1020">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>AGY &amp; Ollama Portal</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Mobile drawer backdrop -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+    <!-- Navigation Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Navigation">
+      <div class="sidebar-header">
+        <div class="brand">
+          <img src="/static/icon.svg" alt="" class="brand-icon">
+          <div>
+            <div class="brand-title" id="brand-title">AGY &amp; Ollama</div>
+            <div class="brand-sub" id="ws-status-text">Connecting…</div>
+          </div>
+        </div>
+        <button id="btn-close-sidebar" class="icon-btn mobile-only" title="Close sidebar" aria-label="Close sidebar">✕</button>
+      </div>
+
+      <!-- Target Switcher (populated dynamically from /api/health) -->
+      <div id="target-list" class="target-list" role="tablist" aria-label="Server Target"></div>
+
+      <div class="sidebar-actions">
+        <button id="btn-new-chat" class="btn-primary full-width">+ New Chat</button>
+        <button id="btn-refresh-sessions" class="icon-btn" title="Refresh sessions" aria-label="Refresh sessions">↻</button>
+      </div>
+
+      <div class="session-search-wrap">
+        <input id="session-search" type="search" placeholder="Filter conversations…" autocomplete="off">
+      </div>
+
+      <div id="session-list" class="session-list">
+        <div class="empty-sessions">Loading sessions…</div>
+      </div>
+
+      <div class="sidebar-footer">
+        <button id="btn-reconnect-host" class="btn-ghost small" title="Restart agy ACP process for current host">Reconnect Host</button>
+        <button id="btn-wide-toggle" class="btn-ghost small desktop-only" title="Toggle wide layout for large displays">Wide: Off</button>
+      </div>
+    </aside>
+
+    <!-- Main Chat Workspace -->
+    <main class="main-pane">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="btn-open-sidebar" class="icon-btn" title="Toggle sidebar" aria-label="Toggle sidebar">☰</button>
+          <div class="topbar-title-wrap">
+            <div class="topbar-heading">
+              <span class="target-pill" id="active-target-pill">Loading</span>
+              <h1 id="session-title">New Session</h1>
+            </div>
+            <div class="topbar-sub" id="session-subtitle">~</div>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <button id="btn-pending-alert" class="btn-amber hidden" title="Jump to pending approval">⚠ Approval Needed</button>
+          <button id="btn-controls-toggle" class="icon-btn mobile-only" title="Session settings" aria-label="Session settings">⚙</button>
+        </div>
+      </header>
+
+      <!-- Session Controls Bar (collapsible on mobile, always visible on desktop) -->
+      <section id="controls-bar" class="controls-bar">
+        <div class="control-group" id="ctrl-cwd-wrap">
+          <label for="select-cwd">Folder</label>
+          <select id="select-cwd"></select>
+        </div>
+        <div class="control-group" id="ctrl-model-wrap">
+          <label for="select-model">Model</label>
+          <select id="select-model"></select>
+        </div>
+        <div class="control-group" id="ctrl-thinking-wrap">
+          <label for="select-thinking">Thinking</label>
+          <select id="select-thinking"></select>
+        </div>
+        <div class="control-group" id="ctrl-mode-wrap">
+          <label for="select-mode">Mode</label>
+          <select id="select-mode"></select>
+        </div>
+        <div class="control-group" id="ctrl-approve-wrap">
+          <label>Approvals</label>
+          <button id="btn-auto-approve" class="toggle-chip" type="button" aria-pressed="false">
+            <span class="chip-dot"></span>
+            <span id="auto-approve-label">Ask</span>
+          </button>
+        </div>
+        <div class="control-group hidden" id="ctrl-sysprompt-wrap">
+          <label>System</label>
+          <button id="btn-sysprompt" class="toggle-chip" type="button">Edit Prompt</button>
+        </div>
+        <div class="usage-meter hidden" id="usage-meter" title="Context window usage"></div>
+      </section>
+
+      <!-- Chat Message Stream -->
+      <section id="messages-container" class="messages-container" aria-live="polite">
+        <div id="messages-inner" class="messages-inner"></div>
+      </section>
+
+      <!-- Pending Permission Cards Dock (pinned above composer so approvals are never missed) -->
+      <section id="permissions-dock" class="permissions-dock hidden"></section>
+
+      <!-- Message Composer -->
+      <footer class="composer-wrap">
+        <div id="slash-menu" class="slash-menu hidden"></div>
+        <div class="composer">
+          <button id="btn-slash" class="icon-btn composer-aux" title="Slash commands" aria-label="Slash commands">/</button>
+          <textarea
+            id="prompt-input"
+            rows="1"
+            placeholder="Type a message… (Ctrl+K new chat)"
+            autocomplete="off"
+            spellcheck="true"
+          ></textarea>
+          <button id="btn-cancel" class="btn-danger hidden" title="Stop current turn (Esc)">Stop</button>
+          <button id="btn-send" class="btn-primary" title="Send message">Send</button>
+        </div>
+        <div class="composer-hint desktop-only" id="composer-hint">
+          <span>Enter to send · Shift+Enter newline · Ctrl+K new chat · Esc stop</span>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Ollama System Prompt Modal -->
+  <div id="modal-sysprompt" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-sysprompt-title">
+    <div class="modal-card">
+      <h2 id="modal-sysprompt-title">Ollama System Prompt</h2>
+      <p class="modal-desc">Optional instructions sent at the start of this local LLM thread.</p>
+      <textarea id="sysprompt-input" rows="5" placeholder="e.g. You are a concise Linux &amp; infrastructure assistant."></textarea>
+      <div class="modal-actions">
+        <button id="btn-sysprompt-cancel" class="btn-ghost">Cancel</button>
+        <button id="btn-sysprompt-save" class="btn-primary">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Stack -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

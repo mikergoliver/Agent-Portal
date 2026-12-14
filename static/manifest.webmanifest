@@ -1,0 +1,17 @@
+{
+  "name": "AGY & Ollama Portal",
+  "short_name": "AGY Portal",
+  "description": "Self-hosted web and PWA portal for Antigravity ACP agents and local Ollama models",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1020",
+  "theme_color": "#0b1020",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
