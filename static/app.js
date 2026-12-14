@@ -95,10 +95,6 @@
     return window.matchMedia('(max-width: 899px)').matches;
   }
 
-  function isCoarsePointer() {
-    return window.matchMedia('(pointer: coarse)').matches && isMobileViewport();
-  }
-
   /** Display a transient toast banner in the bottom-right corner. */
   function toast(msg, isError = false) {
     const div = document.createElement('div');
@@ -1437,7 +1433,7 @@
   });
 
   el.promptInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !isCoarsePointer()) {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       sendCurrentPrompt();
     } else if (e.key === 'Escape') {
