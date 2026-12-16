@@ -48,5 +48,35 @@
         "/home/youruser/docker"
       ]
     }
-  ]
+  ],
+  "snippets": [
+    {
+      "name": "health",
+      "description": "Check uptime, memory, disk space, and failed services",
+      "prompt": "Check system uptime, CPU load, memory usage, disk space, and any failed systemd services on this host.",
+      "targets": ["acp"]
+    },
+    {
+      "name": "docker",
+      "description": "Inspect running containers and highlight restarts or errors",
+      "prompt": "List all Docker containers with their status and uptime, and highlight any unhealthy, exited, or recently restarted containers.",
+      "targets": ["acp"]
+    }
+  ],
+  "bookstack": {
+    "enabled": false,
+    "base_url": "http://127.0.0.1:6875",
+    "token_id": "",
+    "token_secret": ""
+  },
+  "notifications": {
+    "webhook_url": ""
+  },
+  "tts": {
+    "enabled": false,
+    "base_url": "http://127.0.0.1:8880",
+    "voice": "bf_emma",
+    "model": "kokoro",
+    "speed": 1.0
+  }
 }

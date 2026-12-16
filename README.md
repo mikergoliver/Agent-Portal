@@ -10,10 +10,14 @@ Designed to work cleanly on phones, tablets, and desktop browsers with zero fron
 
 - **Multi-Host Antigravity ACP Support:** Talk to local `agy acp` processes and remote hosts over SSH (`ssh <host> agy acp`) from one unified sidebar.
 - **Interactive Tool Approval Dock:** Commands outside your Antigravity allowlist appear as pinned Allow / Deny cards in the UI, complete with per-host unread badges and an optional per-session **Auto-approve** toggle.
-- **Session Controls:** Switch working directories, models, thinking levels, and agent modes live; view context window usage and slash-command autocomplete.
-- **SQLite-Backed Ollama Chat:** Chat with any model served by your local or LAN/Tailscale Ollama instance, complete with per-thread system prompts, streaming thinking/response output, and tokens-per-second telemetry.
-- **Mobile & PWA Friendly:** Installable PWA (`manifest.webmanifest` + network-only `sw.js`), responsive drawer layout, wide-screen toggle, keyboard shortcuts (`Ctrl+K`, `Esc`), and automatic mid-turn reconnect/resync if a mobile browser sleeps.
-- **Config-Driven UI:** Add, rename, or color-code hosts in `config.json` without touching HTML, CSS, or JavaScript.
+- **Session Controls & VRAM Management:** Switch working directories, models, thinking levels, and agent modes live; view context window usage, inspect loaded Ollama VRAM models (`/api/ps`), and evict VRAM with one click.
+- **SQLite-Backed Ollama & Open WebUI RAG Chat:** Chat with local Ollama models directly or via Open WebUI with selectable Knowledge Base (RAG) collections, per-thread system prompts, thread renaming, **↻ Retry** regeneration with any model, streaming output, and tokens-per-second telemetry.
+- **Image / Screenshot Attachments:** Attach, paste (`Ctrl+V`), or drag-and-drop images with automatic client-side resizing for both ACP agents and vision-capable Ollama/Open WebUI models.
+- **Custom `/` Macros & Slash Commands:** Combine agent slash commands with configurable prompt macros (`snippets` in `config.json`) across both ACP and Ollama tabs.
+- **Voice Dictation & Neural Text-to-Speech (TTS):** Built-in Web Speech dictation plus optional OpenAI-compatible neural TTS (e.g. Kokoro-FastAPI) with live sentence-by-sentence streaming playback, voice picker, Auto-speak toggle, and browser speech fallback.
+- **Background Notifications & Wiki Export:** Browser/PWA notifications (plus optional ntfy/webhook push) when tool approvals arrive or turns complete, plus one-click Markdown export and direct **Save to BookStack** publishing.
+- **Mobile & PWA Friendly:** Installable PWA (`manifest.webmanifest` + network-only `sw.js`), responsive drawer layout, wide-screen toggle, keyboard shortcuts (`Ctrl+Enter` send, `Ctrl+K` new chat, `Esc` stop), and automatic mid-turn reconnect/resync if a mobile browser sleeps.
+- **Config-Driven UI:** Add, rename, or color-code hosts, macros, TTS, BookStack, and webhooks in `config.json` without touching HTML, CSS, or JavaScript.
 
 ---
 
@@ -109,16 +113,24 @@ Copy [`config.example.json`](config.example.json) to `config.json` and customize
 | `portal.title` / `portal.subtitle` | Branding shown in the sidebar header and browser tab title. |
 | `ollama.enabled` | Set to `false` to hide the Ollama tab and disable `/api/ollama/*` routes. |
 | `ollama.base_url` | Base URL of your Ollama server (e.g., `http://127.0.0.1:11434`). |
+| `ollama.openwebui_url` / `openwebui_api_key` | *(Optional)* Open WebUI URL and API key for Knowledge Base (RAG) routing. |
 | `acp_hosts[].id` | Unique URL-safe host identifier (cannot be `"ollama"`). |
 | `acp_hosts[].cmd` | Command array spawned as a persistent subprocess (local `agy acp` or `ssh ... agy acp`). |
 | `acp_hosts[].accent` | Hex accent color applied dynamically to the UI when this host is selected. |
 | `acp_hosts[].default_cwd` / `quick_cwds` | Default working directory and dropdown presets for new sessions. |
+| `snippets` | *(Optional)* Custom `/` slash-menu prompt macros (`name`, `description`, `prompt`, `targets`). |
+| `bookstack` | *(Optional)* BookStack `base_url`, `token_id`, and `token_secret` for one-click wiki publishing. |
+| `notifications.webhook_url` | *(Optional)* Outbound webhook (e.g., ntfy topic URL) for approvals and turn completions. |
+| `tts` | *(Optional)* OpenAI-compatible neural TTS server (e.g., Kokoro-FastAPI) `base_url`, `voice`, `model`, `speed`. |
 
 ### Environment Variable Overrides
 
 - `PORTAL_CONFIG_PATH` — Custom path to `config.json`
 - `PORTAL_DB_PATH` — Custom path to the SQLite database (default: `data/portal.db`)
-- `OLLAMA_BASE_URL` — Override `ollama.base_url`
+- `OLLAMA_BASE_URL` / `OPENWEBUI_URL` / `OPENWEBUI_API_KEY` — Override Ollama & Open WebUI settings
+- `BOOKSTACK_URL` / `BOOKSTACK_TOKEN_ID` / `BOOKSTACK_TOKEN_SECRET` — Override BookStack credentials
+- `TTS_BASE_URL` / `TTS_VOICE` — Override neural TTS backend & default voice
+- `PORTAL_WEBHOOK_URL` — Override outbound notification webhook URL
 - `PORTAL_BIND_HOST` / `PORTAL_BIND_PORT` — Override server bind defaults
 
 ---

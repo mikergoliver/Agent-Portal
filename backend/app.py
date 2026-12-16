@@ -14,23 +14,38 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from contextlib import asynccontextmanager
 from typing import Any
 
+import httpx
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .acp_manager import ACPHostClient
 from .config import (
     ACP_HOSTS,
+    BOOKSTACK_BASE_URL,
+    BOOKSTACK_ENABLED,
+    BOOKSTACK_TOKEN_ID,
+    BOOKSTACK_TOKEN_SECRET,
     DB_PATH,
+    NOTIFY_WEBHOOK_URL,
     OLLAMA_BASE_URL,
     OLLAMA_ENABLED,
     OLLAMA_META,
+    OPENWEBUI_API_KEY,
+    OPENWEBUI_URL,
     PORTAL_META,
+    SNIPPETS,
     STATIC_DIR,
+    TTS_BASE_URL,
+    TTS_ENABLED,
+    TTS_MODEL,
+    TTS_SPEED,
+    TTS_VOICE,
 )
 from .ollama_store import OllamaStore
 
@@ -75,13 +90,67 @@ class ConnectionHub:
                 for ws in dead:
                     self._clients.discard(ws)
 
+        if NOTIFY_WEBHOOK_URL:
+            self._maybe_dispatch_webhook(event)
+
+    def _maybe_dispatch_webhook(self, event: dict[str, Any]) -> None:
+        """Fire a non-blocking outbound notification (e.g. ntfy) on key events."""
+        etype = event.get("type")
+        title = ""
+        body = ""
+        priority = "default"
+        if etype == "permission_request":
+            perm = event.get("permission") or {}
+            tc = perm.get("toolCall") or {}
+            host = event.get("host") or "host"
+            title = f"Approval needed on {host}"
+            body = tc.get("title") or tc.get("name") or "Tool approval requested"
+            priority = "high"
+        elif etype == "turn_end":
+            host = event.get("host") or "host"
+            stitle = event.get("title") or "Session"
+            if event.get("error"):
+                title = f"AGY error on {host}"
+                body = f"{stitle}: {event['error']}"
+            else:
+                title = f"AGY finished on {host}"
+                body = stitle
+        elif etype == "ollama_done":
+            stitle = event.get("title") or "Ollama Chat"
+            title = "Ollama error" if event.get("error") else "Ollama reply ready"
+            body = f"{stitle}: {event['error']}" if event.get("error") else stitle
+        else:
+            return
+
+        async def _send() -> None:
+            try:
+                async with httpx.AsyncClient(timeout=6.0) as client:
+                    await client.post(
+                        NOTIFY_WEBHOOK_URL,
+                        content=body.encode("utf-8"),
+                        headers={
+                            "Title": title,
+                            "Priority": priority,
+                        },
+                    )
+            except Exception as exc:
+                log.debug("Notification webhook failed: %s", exc)
+
+        asyncio.create_task(_send())
+
 
 # Singleton hub and backend service managers shared across HTTP & WS routes
 hub = ConnectionHub()
 acp_clients: dict[str, ACPHostClient] = {
     hid: ACPHostClient(cfg, hub.broadcast) for hid, cfg in ACP_HOSTS.items()
 }
-ollama_store = OllamaStore(DB_PATH, OLLAMA_BASE_URL, hub.broadcast)
+ollama_store = OllamaStore(
+    DB_PATH,
+    OLLAMA_BASE_URL,
+    hub.broadcast,
+    openwebui_url=OPENWEBUI_URL,
+    openwebui_api_key=OPENWEBUI_API_KEY,
+)
 
 
 @asynccontextmanager
@@ -140,10 +209,19 @@ class ConfigReq(BaseModel):
     value: Any
 
 
-class PromptReq(BaseModel):
-    """User prompt text submitted to an ACP session."""
+class ImageAttachment(BaseModel):
+    """Base64-encoded image attachment sent alongside a prompt."""
 
-    text: str
+    name: str = "image.png"
+    mimeType: str = "image/png"
+    data: str
+
+
+class PromptReq(BaseModel):
+    """User prompt text (and optional images) submitted to an ACP session."""
+
+    text: str = ""
+    images: list[ImageAttachment] = Field(default_factory=list)
 
 
 class PermissionRespReq(BaseModel):
@@ -169,31 +247,81 @@ class UpdateOllamaThreadReq(BaseModel):
 
 
 class OllamaChatReq(BaseModel):
-    """User message submitted to an Ollama thread (optionally switching model)."""
+    """User message submitted to an Ollama thread (optionally switching model, KB, or images)."""
+
+    text: str = ""
+    model: str | None = None
+    knowledge: str | None = None
+    images: list[ImageAttachment] = Field(default_factory=list)
+
+
+class OllamaRegenerateReq(BaseModel):
+    """Regenerate the last assistant reply with optional model or knowledge override."""
+
+    model: str | None = None
+    knowledge: str | None = None
+
+
+class OllamaUnloadReq(BaseModel):
+    """Optional model name to evict from VRAM (omitting evicts all loaded models)."""
+
+    model: str | None = None
+
+
+class BookStackPageReq(BaseModel):
+    """Payload to create a Markdown page inside a BookStack book."""
+
+    bookId: int
+    name: str
+    markdown: str
+    tags: list[dict[str, str]] = Field(default_factory=list)
+
+
+class TtsSpeakReq(BaseModel):
+    """Payload to synthesize natural speech from assistant reply text."""
 
     text: str
-    model: str | None = None
+    voice: str | None = None
+    speed: float | None = None
 
 
 # ---------- Health & Target Discovery ----------
 
 @app.get("/api/health")
 async def health():
-    """Return portal metadata, ordered ACP host statuses, and Ollama availability."""
+    """Return portal metadata, ordered ACP host statuses, Ollama availability, snippets, and BookStack status."""
     if OLLAMA_ENABLED:
-        ollama_info = await ollama_store.list_models()
+        ollama_info, ollama_kb, ollama_running = await asyncio.gather(
+            ollama_store.list_models(),
+            ollama_store.list_knowledge(),
+            ollama_store.list_running(),
+        )
     else:
         ollama_info = {"online": False, "models": [], "error": "Disabled in config"}
+        ollama_kb = []
+        ollama_running = []
 
     return {
         "ok": True,
         "portal": PORTAL_META,
         "hostOrder": list(acp_clients.keys()),
         "hosts": {hid: c.get_status() for hid, c in acp_clients.items()},
+        "snippets": SNIPPETS,
+        "bookstack": {
+            "enabled": BOOKSTACK_ENABLED,
+            "baseUrl": BOOKSTACK_BASE_URL if BOOKSTACK_ENABLED else "",
+        },
+        "tts": {
+            "enabled": TTS_ENABLED,
+            "voice": TTS_VOICE,
+            "speed": TTS_SPEED,
+        },
         "ollama": {
             **OLLAMA_META,
             "online": ollama_info["online"],
             "models": ollama_info["models"],
+            "runningModels": ollama_running,
+            "knowledge": ollama_kb,
             "error": ollama_info["error"],
         },
     }
@@ -256,10 +384,11 @@ async def acp_set_config(host: str, session_id: str, req: ConfigReq):
 async def acp_prompt(host: str, session_id: str, req: PromptReq):
     """Start an asynchronous agent turn; streamed updates are pushed over WebSocket."""
     client = _get_host(host)
-    if not req.text.strip():
+    if not req.text.strip() and not req.images:
         raise HTTPException(status_code=400, detail="Empty prompt")
     try:
-        await client.start_prompt(session_id, req.text)
+        img_dicts = [img.model_dump() for img in req.images]
+        await client.start_prompt(session_id, req.text, images=img_dicts)
         return {"ok": True}
     except Exception as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -292,6 +421,29 @@ async def ollama_models():
     """Fetch available models from the configured Ollama server."""
     _ensure_ollama_enabled()
     return await ollama_store.list_models()
+
+
+@app.get("/api/ollama/knowledge")
+async def ollama_knowledge():
+    """Fetch available Open WebUI Knowledge Base collections."""
+    _ensure_ollama_enabled()
+    return {"knowledge": await ollama_store.list_knowledge()}
+
+
+@app.get("/api/ollama/ps")
+async def ollama_ps():
+    """Return models currently loaded in Ollama VRAM/RAM."""
+    _ensure_ollama_enabled()
+    return {"runningModels": await ollama_store.list_running()}
+
+
+@app.post("/api/ollama/unload")
+async def ollama_unload(req: OllamaUnloadReq | None = None):
+    """Evict one or all loaded Ollama models from VRAM immediately."""
+    _ensure_ollama_enabled()
+    target_model = req.model if req else None
+    remaining = await ollama_store.unload_models(model=target_model)
+    return {"ok": True, "runningModels": remaining}
 
 
 @app.get("/api/ollama/threads")
@@ -349,10 +501,34 @@ async def ollama_delete_thread(thread_id: str):
 async def ollama_chat(thread_id: str, req: OllamaChatReq):
     """Append a user prompt and begin streaming the Ollama reply over WebSocket."""
     _ensure_ollama_enabled()
-    if not req.text.strip():
+    if not req.text.strip() and not req.images:
         raise HTTPException(status_code=400, detail="Empty prompt")
     try:
-        await ollama_store.start_chat(thread_id, req.text, model=req.model)
+        img_dicts = [img.model_dump() for img in req.images]
+        await ollama_store.start_chat(
+            thread_id,
+            req.text,
+            model=req.model,
+            knowledge=req.knowledge,
+            images=img_dicts,
+        )
+        return {"ok": True}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/ollama/threads/{thread_id}/regenerate")
+async def ollama_regenerate(thread_id: str, req: OllamaRegenerateReq):
+    """Remove the last assistant reply and regenerate with the selected model/KB."""
+    _ensure_ollama_enabled()
+    try:
+        await ollama_store.regenerate_last(
+            thread_id,
+            model=req.model,
+            knowledge=req.knowledge,
+        )
         return {"ok": True}
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -366,6 +542,178 @@ async def ollama_cancel(thread_id: str):
     _ensure_ollama_enabled()
     ollama_store.cancel_chat(thread_id)
     return {"ok": True}
+
+
+# ---------- BookStack Wiki Integration ----------
+
+def _ensure_bookstack_enabled() -> None:
+    if not BOOKSTACK_ENABLED:
+        raise HTTPException(status_code=404, detail="BookStack integration is not configured in config.json")
+
+
+def _bookstack_headers() -> dict[str, str]:
+    return {
+        "Authorization": f"Token {BOOKSTACK_TOKEN_ID}:{BOOKSTACK_TOKEN_SECRET}",
+        "Accept": "application/json",
+    }
+
+
+@app.get("/api/bookstack/books")
+async def bookstack_list_books():
+    """Fetch available BookStack books so the user can pick a destination wiki book."""
+    _ensure_bookstack_enabled()
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            r = await client.get(
+                f"{BOOKSTACK_BASE_URL}/api/books?count=100",
+                headers=_bookstack_headers(),
+            )
+            r.raise_for_status()
+            data = r.json()
+            books = [
+                {"id": b["id"], "name": b.get("name", f"Book {b['id']}"), "slug": b.get("slug", "")}
+                for b in (data.get("data") or [])
+                if isinstance(b, dict) and b.get("id")
+            ]
+            books.sort(key=lambda x: x["name"].lower())
+            return {"books": books}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"BookStack error: {exc}") from exc
+
+
+@app.post("/api/bookstack/pages")
+async def bookstack_create_page(req: BookStackPageReq):
+    """Create a Markdown wiki page inside the chosen BookStack book."""
+    _ensure_bookstack_enabled()
+    name = req.name.strip()
+    if not name or not req.markdown.strip():
+        raise HTTPException(status_code=400, detail="Page title and content are required")
+    payload: dict[str, Any] = {
+        "book_id": req.bookId,
+        "name": name,
+        "markdown": req.markdown,
+    }
+    if req.tags:
+        payload["tags"] = req.tags
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            r = await client.post(
+                f"{BOOKSTACK_BASE_URL}/api/pages",
+                headers={**_bookstack_headers(), "Content-Type": "application/json"},
+                json=payload,
+            )
+            if r.status_code >= 400:
+                detail = r.text[:300]
+                try:
+                    err_json = r.json()
+                    detail = (err_json.get("error") or {}).get("message") or detail
+                except Exception:
+                    pass
+                raise HTTPException(status_code=r.status_code, detail=f"BookStack: {detail}")
+            page = r.json()
+            page_id = page.get("id")
+            book_slug = ""
+            try:
+                br = await client.get(
+                    f"{BOOKSTACK_BASE_URL}/api/books/{req.bookId}",
+                    headers=_bookstack_headers(),
+                )
+                if br.status_code == 200:
+                    book_slug = br.json().get("slug", "")
+            except Exception:
+                pass
+            page_slug = page.get("slug", "")
+            page_url = (
+                f"{BOOKSTACK_BASE_URL}/books/{book_slug}/page/{page_slug}"
+                if book_slug and page_slug
+                else f"{BOOKSTACK_BASE_URL}/link/{page_id}"
+            )
+            return {"ok": True, "id": page_id, "name": page.get("name", name), "url": page_url}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"BookStack error: {exc}") from exc
+
+
+# ---------- Neural Text-to-Speech (Kokoro / OpenAI-compatible) ----------
+
+def _clean_text_for_tts(raw: str) -> str:
+    """Strip Markdown syntax, URLs, and fenced code blocks so replies sound natural aloud."""
+    text = raw or ""
+    # Replace fenced code blocks with a brief spoken note
+    text = re.sub(r"```[\s\S]*?```", " Code block omitted. ", text)
+    # Replace markdown links [label](url) with just label
+    text = re.sub(r"\[([^\]]+)\]\((?:https?|file)://[^)]+\)", r"\1", text)
+    # Remove bare URLs
+    text = re.sub(r"https?://\S+", "", text)
+    # Remove inline code backticks while keeping the word
+    text = re.sub(r"`([^`]+)`", r"\1", text)
+    # Remove markdown headings, blockquotes, horizontal rules, table pipes, emphasis markers
+    text = re.sub(r"^\s{0,3}#{1,6}\s+", "", text, flags=re.MULTILINE)
+    text = re.sub(r"^\s*>\s?", "", text, flags=re.MULTILINE)
+    text = re.sub(r"^\s*[-*_]{3,}\s*$", " ", text, flags=re.MULTILINE)
+    text = re.sub(r"^\s*[-*+]\s+", "", text, flags=re.MULTILINE)
+    text = re.sub(r"[*_~|]+", " ", text)
+    # Collapse whitespace
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:4000]
+
+
+@app.get("/api/tts/voices")
+async def tts_voices():
+    """Return available neural TTS voices from the configured Kokoro/OpenAI TTS backend."""
+    if not TTS_ENABLED:
+        return {"enabled": False, "voices": []}
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            r = await client.get(f"{TTS_BASE_URL}/v1/audio/voices")
+            r.raise_for_status()
+            data = r.json()
+            raw_voices = data.get("voices") if isinstance(data, dict) else data
+            voices: list[str] = []
+            if isinstance(raw_voices, list):
+                for item in raw_voices:
+                    if isinstance(item, dict):
+                        vid = item.get("id") or item.get("name")
+                        if vid:
+                            voices.append(str(vid))
+                    elif isinstance(item, str) and item:
+                        voices.append(item)
+            return {"enabled": True, "defaultVoice": TTS_VOICE, "voices": voices}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"TTS voice list failed: {exc}") from exc
+
+
+@app.post("/api/tts/speak")
+async def tts_speak(req: TtsSpeakReq):
+    """Synthesize natural neural speech (MP3) for the given text."""
+    if not TTS_ENABLED:
+        raise HTTPException(status_code=404, detail="TTS backend is not configured in config.json")
+    cleaned = _clean_text_for_tts(req.text)
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="Nothing speakable in text")
+    voice = (req.voice or TTS_VOICE).strip() or TTS_VOICE
+    speed = req.speed if req.speed is not None else TTS_SPEED
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(connect=10.0, read=90.0, write=15.0, pool=10.0)) as client:
+            r = await client.post(
+                f"{TTS_BASE_URL}/v1/audio/speech",
+                json={
+                    "model": TTS_MODEL,
+                    "input": cleaned,
+                    "voice": voice,
+                    "response_format": "mp3",
+                    "speed": speed,
+                },
+            )
+            r.raise_for_status()
+            return Response(
+                content=r.content,
+                media_type="audio/mpeg",
+                headers={"Cache-Control": "no-store"},
+            )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"TTS synthesis failed: {exc}") from exc
 
 
 # ---------- WebSocket Stream ----------

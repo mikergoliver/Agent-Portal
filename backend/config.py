@@ -61,6 +61,42 @@ def _default_config() -> dict[str, Any]:
                 "quick_cwds": [home_dir],
             }
         ],
+        "snippets": [
+            {
+                "name": "health",
+                "description": "Check uptime, memory, disk space, and failed services",
+                "prompt": "Check system uptime, CPU load, memory usage, disk space, and any failed systemd services on this host.",
+                "targets": ["acp"],
+            },
+            {
+                "name": "docker",
+                "description": "Inspect running containers and flag restarts or errors",
+                "prompt": "List all Docker containers with their status and uptime, and highlight any unhealthy, exited, or recently restarted containers with recent error logs.",
+                "targets": ["acp"],
+            },
+            {
+                "name": "logs",
+                "description": "Summarize recent system errors from journald",
+                "prompt": "Check the last 30 minutes of warning/error entries in journalctl and summarize anything that needs attention.",
+                "targets": ["acp"],
+            },
+        ],
+        "bookstack": {
+            "enabled": False,
+            "base_url": "",
+            "token_id": "",
+            "token_secret": "",
+        },
+        "notifications": {
+            "webhook_url": "",
+        },
+        "tts": {
+            "enabled": False,
+            "base_url": "",
+            "voice": "bf_emma",
+            "model": "kokoro",
+            "speed": 1.0,
+        },
     }
 
 
@@ -87,6 +123,10 @@ def _load_raw_config() -> dict[str, Any]:
         "server": {**defaults["server"], **(user_cfg.get("server") or {})},
         "ollama": {**defaults["ollama"], **(user_cfg.get("ollama") or {})},
         "acp_hosts": user_cfg.get("acp_hosts", defaults["acp_hosts"]),
+        "snippets": user_cfg.get("snippets", defaults["snippets"]),
+        "bookstack": {**defaults["bookstack"], **(user_cfg.get("bookstack") or {})},
+        "notifications": {**defaults["notifications"], **(user_cfg.get("notifications") or {})},
+        "tts": {**defaults["tts"], **(user_cfg.get("tts") or {})},
     }
     return merged
 
@@ -155,6 +195,14 @@ OLLAMA_BASE_URL: str = os.environ.get(
     "OLLAMA_BASE_URL",
     str(_RAW_CONFIG["ollama"].get("base_url", "http://127.0.0.1:11434")),
 )
+OPENWEBUI_URL: str = os.environ.get(
+    "OPENWEBUI_URL",
+    str(_RAW_CONFIG["ollama"].get("openwebui_url") or ""),
+).rstrip("/")
+OPENWEBUI_API_KEY: str = os.environ.get(
+    "OPENWEBUI_API_KEY",
+    str(_RAW_CONFIG["ollama"].get("openwebui_api_key") or ""),
+)
 OLLAMA_META: dict[str, Any] = {
     "enabled": OLLAMA_ENABLED,
     "id": "ollama",
@@ -165,3 +213,73 @@ OLLAMA_META: dict[str, Any] = {
 
 # Ordered mapping of host_id -> ACP host configuration
 ACP_HOSTS: dict[str, dict[str, Any]] = _normalize_hosts(_RAW_CONFIG["acp_hosts"])
+
+
+def _normalize_snippets(raw_snippets: Any) -> list[dict[str, Any]]:
+    """Validate and normalize custom slash-menu prompt snippets."""
+    if not isinstance(raw_snippets, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in raw_snippets:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip().lstrip("/")
+        prompt = str(item.get("prompt") or "").strip()
+        if not name or not prompt:
+            continue
+        targets = item.get("targets")
+        if not isinstance(targets, list) or not targets:
+            targets = ["all"]
+        out.append({
+            "name": name,
+            "description": str(item.get("description") or "").strip(),
+            "prompt": prompt,
+            "targets": [str(t).strip().lower() for t in targets if str(t).strip()],
+        })
+    return out
+
+
+# Custom slash-menu prompt macros
+SNIPPETS: list[dict[str, Any]] = _normalize_snippets(_RAW_CONFIG.get("snippets"))
+
+# Optional BookStack wiki integration (for saving chats directly as wiki pages)
+_bs_raw = _RAW_CONFIG.get("bookstack") or {}
+BOOKSTACK_BASE_URL: str = os.environ.get(
+    "BOOKSTACK_URL",
+    str(_bs_raw.get("base_url") or ""),
+).rstrip("/")
+BOOKSTACK_TOKEN_ID: str = os.environ.get(
+    "BOOKSTACK_TOKEN_ID",
+    str(_bs_raw.get("token_id") or ""),
+)
+BOOKSTACK_TOKEN_SECRET: str = os.environ.get(
+    "BOOKSTACK_TOKEN_SECRET",
+    str(_bs_raw.get("token_secret") or ""),
+)
+BOOKSTACK_ENABLED: bool = bool(
+    _bs_raw.get("enabled", bool(BOOKSTACK_BASE_URL and BOOKSTACK_TOKEN_ID and BOOKSTACK_TOKEN_SECRET))
+    and BOOKSTACK_BASE_URL
+    and BOOKSTACK_TOKEN_ID
+    and BOOKSTACK_TOKEN_SECRET
+)
+
+# Optional outbound notification webhook (e.g. ntfy topic URL)
+_notif_raw = _RAW_CONFIG.get("notifications") or {}
+NOTIFY_WEBHOOK_URL: str = os.environ.get(
+    "PORTAL_WEBHOOK_URL",
+    str(_notif_raw.get("webhook_url") or ""),
+).strip()
+
+# Optional OpenAI-compatible neural TTS backend (e.g. Kokoro-FastAPI on momedia)
+_tts_raw = _RAW_CONFIG.get("tts") or {}
+TTS_BASE_URL: str = os.environ.get(
+    "TTS_BASE_URL",
+    str(_tts_raw.get("base_url") or ""),
+).rstrip("/")
+TTS_VOICE: str = os.environ.get(
+    "TTS_VOICE",
+    str(_tts_raw.get("voice") or "bf_emma"),
+).strip()
+TTS_MODEL: str = str(_tts_raw.get("model") or "kokoro").strip()
+TTS_SPEED: float = float(_tts_raw.get("speed") or 1.0)
+TTS_ENABLED: bool = bool(_tts_raw.get("enabled", bool(TTS_BASE_URL)) and TTS_BASE_URL)

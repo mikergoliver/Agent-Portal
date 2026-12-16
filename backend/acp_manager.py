@@ -114,7 +114,21 @@ def normalize_updates_to_messages(updates: list[dict[str, Any]]) -> list[dict[st
         utype = upd.get("sessionUpdate")
         if utype == "user_message_chunk":
             content = upd.get("content") or {}
-            text = content.get("text", "") if isinstance(content, dict) else ""
+            if not isinstance(content, dict):
+                continue
+            ctype = content.get("type", "text")
+            if ctype == "image" and content.get("data"):
+                img_obj = {
+                    "mimeType": content.get("mimeType") or "image/png",
+                    "data": content["data"],
+                    "name": content.get("name") or "image",
+                }
+                if not messages or messages[-1]["role"] != "user":
+                    messages.append({"role": "user", "content": "", "images": [img_obj]})
+                else:
+                    messages[-1].setdefault("images", []).append(img_obj)
+                continue
+            text = content.get("text", "")
             if not text:
                 continue
             if not messages or messages[-1]["role"] != "user":
@@ -703,14 +717,33 @@ class ACPHostClient:
             "configOptions": meta.get("configOptions", []),
         }
 
-    async def start_prompt(self, session_id: str, text: str) -> None:
+    async def start_prompt(
+        self,
+        session_id: str,
+        text: str,
+        images: list[dict[str, str]] | None = None,
+    ) -> None:
         """Spawn a background task to execute a ``session/prompt`` turn."""
         await self.ensure_connected()
         if session_id in self.active_turns:
             raise RuntimeError("A turn is already running for this session")
 
+        clean_images = [
+            {
+                "name": str(img.get("name") or "image"),
+                "mimeType": str(img.get("mimeType") or "image/png"),
+                "data": str(img.get("data") or ""),
+            }
+            for img in (images or [])
+            if isinstance(img, dict) and img.get("data")
+        ]
+
+        user_msg: dict[str, Any] = {"role": "user", "content": text}
+        if clean_images:
+            user_msg["images"] = clean_images
+
         msgs = self.session_messages.setdefault(session_id, [])
-        msgs.append({"role": "user", "content": text})
+        msgs.append(user_msg)
         self.live_turns[session_id] = {
             "role": "assistant",
             "content": "",
@@ -723,24 +756,43 @@ class ACPHostClient:
             "host": self.host_id,
             "sessionId": session_id,
             "userMessage": text,
+            "images": clean_images,
         })
 
         task = asyncio.create_task(
-            self._run_prompt(session_id, text),
+            self._run_prompt(session_id, text, clean_images),
             name=f"acp-turn-{self.host_id}-{session_id[:8]}",
         )
         self.active_turns[session_id] = task
 
-    async def _run_prompt(self, session_id: str, text: str) -> None:
+    async def _run_prompt(
+        self,
+        session_id: str,
+        text: str,
+        images: list[dict[str, str]] | None = None,
+    ) -> None:
         """Execute ``session/prompt`` until completion and commit the accumulated reply."""
         result: dict[str, Any] = {}
         error: str | None = None
+        prompt_blocks: list[dict[str, Any]] = []
+        for img in (images or []):
+            prompt_blocks.append({
+                "type": "image",
+                "data": img["data"],
+                "mimeType": img["mimeType"],
+            })
+        prompt_text = text.strip() if text else ""
+        if prompt_text or not prompt_blocks:
+            prompt_blocks.append({"type": "text", "text": prompt_text or "Please inspect the attached image(s)."})
+        elif prompt_blocks:
+            prompt_blocks.append({"type": "text", "text": "Please inspect the attached image(s)."})
+
         try:
             result = await self._send_request(
                 "session/prompt",
                 {
                     "sessionId": session_id,
-                    "prompt": [{"type": "text", "text": text}],
+                    "prompt": prompt_blocks,
                 },
                 timeout=None,  # Agent turns can run indefinitely while awaiting tools/approvals
             )

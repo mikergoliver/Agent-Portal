@@ -9,7 +9,7 @@
   <title>AGY &amp; Ollama Portal</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/styles.css?v=4">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -66,6 +66,15 @@
         </div>
         <div class="topbar-right">
           <button id="btn-pending-alert" class="btn-amber hidden" title="Jump to pending approval">⚠ Approval Needed</button>
+          <button id="btn-tts-auto" class="icon-btn" title="Auto-speak replies aloud" aria-label="Toggle auto-speak replies" aria-pressed="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          </button>
+          <button id="btn-notify" class="icon-btn" title="Enable notifications for approvals &amp; finished turns" aria-label="Toggle notifications" aria-pressed="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          </button>
+          <button id="btn-export" class="icon-btn" title="Export Markdown or Save to BookStack" aria-label="Export conversation">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          </button>
           <button id="btn-controls-toggle" class="icon-btn mobile-only" title="Session settings" aria-label="Session settings">⚙</button>
         </div>
       </header>
@@ -95,9 +104,24 @@
             <span id="auto-approve-label">Ask</span>
           </button>
         </div>
+        <div class="control-group hidden" id="ctrl-knowledge-wrap">
+          <label for="select-knowledge">Knowledge</label>
+          <select id="select-knowledge"></select>
+        </div>
         <div class="control-group hidden" id="ctrl-sysprompt-wrap">
           <label>System</label>
           <button id="btn-sysprompt" class="toggle-chip" type="button">Edit Prompt</button>
+        </div>
+        <div class="control-group hidden" id="ctrl-vram-wrap">
+          <label>VRAM</label>
+          <button id="btn-vram" class="toggle-chip" type="button" title="Click to unload models from GPU VRAM">
+            <span class="chip-dot"></span>
+            <span id="vram-label">Idle</span>
+          </button>
+        </div>
+        <div class="control-group hidden" id="ctrl-voice-wrap">
+          <label for="select-voice">Voice</label>
+          <select id="select-voice"></select>
         </div>
         <div class="usage-meter hidden" id="usage-meter" title="Context window usage"></div>
       </section>
@@ -113,20 +137,28 @@
       <!-- Message Composer -->
       <footer class="composer-wrap">
         <div id="slash-menu" class="slash-menu hidden"></div>
-        <div class="composer">
-          <button id="btn-slash" class="icon-btn composer-aux" title="Slash commands" aria-label="Slash commands">/</button>
+        <div id="attachment-strip" class="attachment-strip hidden"></div>
+        <div class="composer" id="composer-box">
+          <button id="btn-slash" class="icon-btn composer-aux" title="Slash commands &amp; macros" aria-label="Slash commands and macros">/</button>
+          <button id="btn-attach" class="icon-btn composer-aux" title="Attach image or screenshot (or paste/drop)" aria-label="Attach image">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+          </button>
+          <input id="file-attach" type="file" accept="image/*" multiple class="hidden">
           <textarea
             id="prompt-input"
             rows="1"
-            placeholder="Type a message… (Ctrl+K new chat)"
+            placeholder="Type a message… (Ctrl+Enter send · Ctrl+K new chat)"
             autocomplete="off"
             spellcheck="true"
           ></textarea>
+          <button id="btn-voice" class="icon-btn composer-aux hidden" title="Voice dictation" aria-label="Voice dictation" aria-pressed="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+          </button>
           <button id="btn-cancel" class="btn-danger hidden" title="Stop current turn (Esc)">Stop</button>
           <button id="btn-send" class="btn-primary" title="Send message (Ctrl+Enter)">Send</button>
         </div>
         <div class="composer-hint desktop-only" id="composer-hint">
-          <span>Ctrl+Enter to send · Enter newline · Ctrl+K new chat · Esc stop</span>
+          <span>Ctrl+Enter to send · Enter newline · Paste/drop images · / macros · Ctrl+K new chat</span>
         </div>
       </footer>
     </main>
@@ -145,9 +177,48 @@
     </div>
   </div>
 
+  <!-- Export / BookStack Modal -->
+  <div id="modal-export" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-export-title">
+    <div class="modal-card">
+      <h2 id="modal-export-title">Export Conversation</h2>
+      <p class="modal-desc">Save this conversation as Markdown or publish it straight to your BookStack wiki.</p>
+      <div class="modal-field">
+        <label for="export-title-input">Title</label>
+        <input id="export-title-input" type="text" placeholder="Conversation title">
+      </div>
+      <label class="modal-check" id="export-tools-wrap">
+        <input id="export-include-tools" type="checkbox" checked>
+        <span>Include tool command details</span>
+      </label>
+      <div class="export-md-actions">
+        <button id="btn-export-copy" class="btn-ghost" type="button">Copy Markdown</button>
+        <button id="btn-export-download" class="btn-ghost" type="button">Download .md</button>
+      </div>
+      <div id="export-bookstack-section" class="export-bookstack hidden">
+        <div class="modal-divider"></div>
+        <div class="modal-field">
+          <label for="export-book-select">BookStack Book</label>
+          <select id="export-book-select"></select>
+        </div>
+        <div class="modal-actions">
+          <button id="btn-export-close" class="btn-ghost" type="button">Close</button>
+          <button id="btn-export-bookstack" class="btn-primary" type="button">Save to BookStack</button>
+        </div>
+      </div>
+      <div id="export-close-only" class="modal-actions">
+        <button id="btn-export-close-alt" class="btn-ghost" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Image Lightbox Modal -->
+  <div id="modal-lightbox" class="modal hidden" role="dialog" aria-modal="true">
+    <img id="lightbox-img" class="lightbox-img" alt="Attached image preview">
+  </div>
+
   <!-- Toast Notification Stack -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script src="/static/app.js" defer></script>
+  <script src="/static/app.js?v=7" defer></script>
 </body>
 </html>
