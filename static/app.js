@@ -256,16 +256,33 @@
     if (!raw) return '';
     const src = String(raw).replace(/\r\n/g, '\n');
 
-    // Split out fenced code blocks (```lang ... ```) before parsing prose blocks
+    // Split out fenced code blocks (```lang ... ```) before parsing prose blocks.
+    // Handles fences indented inside list items per CommonMark, stripping shared
+    // leading indentation and closing-fence whitespace so Copy pastes cleanly.
     const blocks = [];
-    const fenceRe = /```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g;
+    const fenceRe = /^([ \t]*)```([a-zA-Z0-9_+-]*)[ \t]*\n([\s\S]*?)^[ \t]*```[ \t]*$/gm;
     let lastIdx = 0;
     let match;
     while ((match = fenceRe.exec(src)) !== null) {
       if (match.index > lastIdx) {
         blocks.push({ type: 'text', value: src.slice(lastIdx, match.index) });
       }
-      blocks.push({ type: 'code', lang: match[1] || 'text', value: match[2] });
+      let code = match[3].replace(/\n$/, '');
+      const fenceIndent = match[1].replace(/\t/g, '  ').length;
+      if (fenceIndent > 0) {
+        const lines = code.split('\n').map((l) =>
+          l.replace(/^\t+/, (m) => '  '.repeat(m.length))
+        );
+        const nonEmptyIndents = lines
+          .filter((l) => l.trim().length > 0)
+          .map((l) => l.match(/^[ ]*/)[0].length);
+        const stripLen = nonEmptyIndents.length
+          ? Math.max(fenceIndent, Math.min(...nonEmptyIndents))
+          : fenceIndent;
+        const stripRe = new RegExp(`^[ ]{1,${stripLen}}`);
+        code = lines.map((l) => l.replace(stripRe, '')).join('\n');
+      }
+      blocks.push({ type: 'code', lang: match[2] || 'text', value: code });
       lastIdx = fenceRe.lastIndex;
     }
     if (lastIdx < src.length) {
