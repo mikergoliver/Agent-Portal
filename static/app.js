@@ -998,10 +998,15 @@
 
   // ---------- Backend Actions ----------
 
+  let lastHealthFetchAt = 0;
+  let wsConnectedOnce = false;
+
   /** Fetch portal metadata, host statuses, Ollama models, and any pending permissions. */
-  async function fetchHealth() {
+  async function fetchHealth({ force = true } = {}) {
+    if (!force && Date.now() - lastHealthFetchAt < 3000) return;
     try {
       const data = await api('/api/health');
+      lastHealthFetchAt = Date.now();
       if (data.portal?.title) {
         state.portal = data.portal;
         el.brandTitle.textContent = data.portal.title;
@@ -1050,6 +1055,7 @@
       renderTargetList();
       renderPermissionsDock();
       renderVramChip();
+      if (state.target) renderControls();
     } catch (err) {
       toast(`Health check failed: ${err.message}`, true);
     }
@@ -1110,7 +1116,7 @@
       // Auto-create a ready ACP session so model/thinking/mode selectors populate immediately
       await createNewChat(false);
     } else {
-      refreshOllamaPs();
+      fetchHealth({ force: false });
       if (state.sessionsByTarget.ollama?.length) {
         await openSession(state.sessionsByTarget.ollama[0].id);
       }
@@ -2463,6 +2469,10 @@
 
     ws.onopen = () => {
       el.wsStatusText.textContent = 'Connected · Live';
+      if (wsConnectedOnce) {
+        fetchHealth({ force: false });
+      }
+      wsConnectedOnce = true;
       // Resync active session on reconnect in case the mobile device slept mid-turn
       if (state.activeSessionId) {
         openSession(state.activeSessionId, state.activeCwd);
@@ -2884,6 +2894,13 @@
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (state.ollama.enabled !== false && (!state.ollama.online || !state.ollama.models?.length || !state.ollama.knowledge?.length)) {
+      fetchHealth({ force: false });
+    }
+  });
 
   // ---------- Bootstrap ----------
   syncNotifyButton();
