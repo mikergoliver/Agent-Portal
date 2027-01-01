@@ -203,6 +203,10 @@ OPENWEBUI_API_KEY: str = os.environ.get(
     "OPENWEBUI_API_KEY",
     str(_RAW_CONFIG["ollama"].get("openwebui_api_key") or ""),
 )
+KIWIX_TOOL_URL: str = os.environ.get(
+    "KIWIX_TOOL_URL",
+    str(_RAW_CONFIG["ollama"].get("kiwix_url") or ""),
+).rstrip("/")
 OLLAMA_META: dict[str, Any] = {
     "enabled": OLLAMA_ENABLED,
     "id": "ollama",

@@ -36,12 +36,14 @@ class OllamaStore:
         broadcast: BroadcastFn,
         openwebui_url: str = "",
         openwebui_api_key: str = "",
+        kiwix_url: str = "",
     ):
         self.db_path = db_path
         self.base_url = base_url.rstrip("/")
         self.broadcast = broadcast
         self.openwebui_url = (openwebui_url or "").rstrip("/")
         self.openwebui_api_key = openwebui_api_key or ""
+        self.kiwix_url = (kiwix_url or "").rstrip("/")
 
         # Track in-flight streaming tasks, cancellation flags, and live reconnect buffers
         self.active_tasks: dict[str, asyncio.Task] = {}
@@ -457,6 +459,76 @@ class OllamaStore:
             pass
         return []
 
+    async def list_kiwix_archives(self) -> list[dict[str, Any]]:
+        """Fetch loaded offline ZIM archive metadata from kiwix-tool."""
+        if not self.kiwix_url:
+            return []
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                r = await client.get(f"{self.kiwix_url}/archives")
+                r.raise_for_status()
+                items = r.json()
+                out: list[dict[str, Any]] = []
+                for item in items or []:
+                    if isinstance(item, dict) and item.get("book"):
+                        out.append({
+                            "book": str(item["book"]),
+                            "title": str(item.get("title") or item["book"]),
+                            "articleCount": item.get("article_count"),
+                        })
+                return out
+        except Exception:
+            return []
+
+    async def _fetch_kiwix_context(
+        self,
+        client: httpx.AsyncClient,
+        query: str,
+        book: str | None = None,
+    ) -> tuple[str, list[str]]:
+        """Retrieve cleaned offline Kiwix article excerpts for a user query."""
+        if not self.kiwix_url or not query.strip():
+            return "", []
+        params: dict[str, Any] = {
+            "query": query.strip()[:300],
+            "max_articles": 2,
+            "max_chars_per_article": 3500,
+        }
+        if book:
+            params["book"] = book
+        try:
+            r = await client.get(f"{self.kiwix_url}/context", params=params, timeout=15.0)
+            r.raise_for_status()
+            data = r.json()
+            ctx = str(data.get("context") or "").strip()
+            sources: list[str] = []
+            for s in data.get("sources") or []:
+                if not isinstance(s, dict):
+                    continue
+                arch = s.get("archive_title") or s.get("book") or "Kiwix"
+                title = s.get("title") or s.get("path") or ""
+                label = f"Kiwix: {arch} — {title}" if title else f"Kiwix: {arch}"
+                if label not in sources:
+                    sources.append(label)
+            return ctx, sources
+        except Exception:
+            return "", []
+
+    @staticmethod
+    def _latest_user_text(messages: list[dict[str, Any]]) -> str:
+        for m in reversed(messages):
+            if m.get("role") != "user":
+                continue
+            c = m.get("content")
+            if isinstance(c, str) and c.strip():
+                return c.strip()
+            if isinstance(c, list):
+                parts = [p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text"]
+                joined = " ".join(p.strip() for p in parts if p.strip())
+                if joined:
+                    return joined
+        return ""
+
     async def _stream_reply(self, thread_id: str, cancel_ev: asyncio.Event, knowledge: str = "auto") -> None:
         """Stream reply chunks from Open WebUI (with RAG) or raw Ollama /api/chat."""
         thread = self.get_thread(thread_id)
@@ -500,10 +572,33 @@ class OllamaStore:
             # Disable read timeout because large local models may take a while to load into VRAM
             timeout = httpx.Timeout(connect=10.0, read=None, write=30.0, pool=10.0)
             async with httpx.AsyncClient(timeout=timeout) as client:
+                kb_mode = (knowledge or "auto").strip()
+                is_kiwix_mode = kb_mode == "kiwix" or kb_mode.startswith("kiwix:")
+                kiwix_sources: list[str] = []
+                if is_kiwix_mode and self.kiwix_url:
+                    kiwix_book = kb_mode.split(":", 1)[1].strip() if ":" in kb_mode else None
+                    user_query = self._latest_user_text(ollama_msgs)
+                    kiwix_ctx, kiwix_sources = await self._fetch_kiwix_context(
+                        client, user_query, book=kiwix_book or None
+                    )
+                    if kiwix_ctx:
+                        kiwix_sys = (
+                            "Use the following offline Kiwix ZIM archive excerpts as your primary "
+                            "factual reference for answering the user. Cite the relevant source "
+                            "title(s), and say clearly if the excerpts do not cover part of the question.\n\n"
+                            + kiwix_ctx
+                        )
+                        if ollama_msgs and ollama_msgs[0].get("role") == "system":
+                            ollama_msgs[0] = {
+                                "role": "system",
+                                "content": f"{ollama_msgs[0][content]}\n\n{kiwix_sys}",
+                            }
+                        else:
+                            ollama_msgs.insert(0, {"role": "system", "content": kiwix_sys})
+
                 if self.openwebui_url and self.openwebui_api_key:
-                    kb_mode = (knowledge or "auto").strip()
                     kb_name_map: dict[str, str] = {}
-                    if kb_mode == "none":
+                    if kb_mode == "none" or is_kiwix_mode:
                         kb_files = []
                     elif kb_mode == "all":
                         all_kbs = await self.list_knowledge()
@@ -525,7 +620,7 @@ class OllamaStore:
                     meta["knowledgeMode"] = kb_mode
 
                     first_tok_ts: float | None = None
-                    source_names: list[str] = []
+                    source_names: list[str] = list(kiwix_sources)
                     usage_info: dict[str, Any] = {}
 
                     async with client.stream(
@@ -659,6 +754,17 @@ class OllamaStore:
                                     meta["tokens"] = eval_count
                                     meta["tokPerSec"] = round(eval_count / (eval_dur / 1e9), 1)
                                 break
+                    if kiwix_sources and content_acc and not meta.get("cancelled"):
+                        meta["sources"] = kiwix_sources
+                        footer = "\n\n---\n**Sources:** " + ", ".join(kiwix_sources)
+                        content_acc += footer
+                        self.live_buffers[thread_id]["content"] = content_acc
+                        await self.broadcast({
+                            "type": "ollama_chunk",
+                            "threadId": thread_id,
+                            "content": footer,
+                            "thinking": "",
+                        })
         except Exception as exc:
             error = str(exc)
         finally:

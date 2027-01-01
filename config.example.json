@@ -10,6 +10,7 @@
   "ollama": {
     "enabled": true,
     "base_url": "http://127.0.0.1:11434",
+    "kiwix_url": "",
     "label": "Ollama Local",
     "subtitle": "Local LLM Chat",
     "accent": "#34d399"

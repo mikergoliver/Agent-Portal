@@ -19,7 +19,7 @@
     target: localStorage.getItem('portal.target') || '',
     hostOrder: [],
     hosts: {},
-    ollama: { enabled: true, id: 'ollama', label: 'Ollama Local', subtitle: 'Local LLMs', accent: '#34d399', online: false, models: [], runningModels: [], knowledge: [] },
+    ollama: { enabled: true, id: 'ollama', label: 'Ollama Local', subtitle: 'Local LLMs', accent: '#34d399', online: false, models: [], runningModels: [], knowledge: [], kiwix: { enabled: false, archiveCount: 0, archives: [] } },
     snippets: [],
     bookstack: { enabled: false, baseUrl: '', books: [] },
     tts: { enabled: false, voice: localStorage.getItem('portal.ttsVoice') || 'bf_emma', speed: 1.0, voices: [] },
@@ -617,7 +617,8 @@
     el.ctrlThinkingWrap.classList.toggle('hidden', isOllama);
     el.ctrlModeWrap.classList.toggle('hidden', isOllama);
     el.ctrlApproveWrap.classList.toggle('hidden', isOllama);
-    el.ctrlKnowledgeWrap.classList.toggle('hidden', !isOllama || !(state.ollama.knowledge && state.ollama.knowledge.length));
+    const hasKnowledge = Boolean((state.ollama.knowledge && state.ollama.knowledge.length) || state.ollama.kiwix?.enabled);
+    el.ctrlKnowledgeWrap.classList.toggle('hidden', !isOllama || !hasKnowledge);
     el.ctrlSyspromptWrap.classList.toggle('hidden', !isOllama);
     el.ctrlVramWrap.classList.toggle('hidden', !isOllama);
     el.btnSlash.classList.remove('hidden');
@@ -640,9 +641,17 @@
           el.selectModel.appendChild(opt);
         }
       }
-      if (state.ollama.knowledge && state.ollama.knowledge.length) {
-        const kbList = state.ollama.knowledge;
-        const validIds = new Set(['auto', 'none', 'all', ...kbList.map((k) => k.id)]);
+      if (hasKnowledge) {
+        const kbList = state.ollama.knowledge || [];
+        const kiwixEnabled = Boolean(state.ollama.kiwix?.enabled);
+        const kiwixCount = Number(state.ollama.kiwix?.archiveCount) || 0;
+        const validIds = new Set([
+          'auto',
+          'none',
+          ...(kbList.length ? ['all'] : []),
+          ...(kiwixEnabled ? ['kiwix'] : []),
+          ...kbList.map((k) => k.id),
+        ]);
         if (!validIds.has(state.ollamaKnowledge)) {
           state.ollamaKnowledge = 'auto';
         }
@@ -650,8 +659,16 @@
         const baseOpts = [
           { value: 'auto', label: 'Auto (Model Default)' },
           { value: 'none', label: 'Off (Fastest)' },
-          { value: 'all', label: `All Knowledge (${kbList.length})` },
         ];
+        if (kiwixEnabled) {
+          baseOpts.push({
+            value: 'kiwix',
+            label: kiwixCount ? `Kiwix Offline (${kiwixCount} ZIMs)` : 'Kiwix Offline',
+          });
+        }
+        if (kbList.length) {
+          baseOpts.push({ value: 'all', label: `All Knowledge (${kbList.length})` });
+        }
         for (const o of baseOpts) {
           const opt = document.createElement('option');
           opt.value = o.value;

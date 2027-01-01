@@ -36,6 +36,7 @@ from .config import (
     OLLAMA_BASE_URL,
     OLLAMA_ENABLED,
     OLLAMA_META,
+    KIWIX_TOOL_URL,
     OPENWEBUI_API_KEY,
     OPENWEBUI_URL,
     PORTAL_META,
@@ -150,6 +151,7 @@ ollama_store = OllamaStore(
     hub.broadcast,
     openwebui_url=OPENWEBUI_URL,
     openwebui_api_key=OPENWEBUI_API_KEY,
+    kiwix_url=KIWIX_TOOL_URL,
 )
 
 
@@ -291,15 +293,17 @@ class TtsSpeakReq(BaseModel):
 async def health():
     """Return portal metadata, ordered ACP host statuses, Ollama availability, snippets, and BookStack status."""
     if OLLAMA_ENABLED:
-        ollama_info, ollama_kb, ollama_running = await asyncio.gather(
+        ollama_info, ollama_kb, ollama_running, ollama_kiwix = await asyncio.gather(
             ollama_store.list_models(),
             ollama_store.list_knowledge(),
             ollama_store.list_running(),
+            ollama_store.list_kiwix_archives(),
         )
     else:
         ollama_info = {"online": False, "models": [], "error": "Disabled in config"}
         ollama_kb = []
         ollama_running = []
+        ollama_kiwix = []
 
     return {
         "ok": True,
@@ -322,6 +326,11 @@ async def health():
             "models": ollama_info["models"],
             "runningModels": ollama_running,
             "knowledge": ollama_kb,
+            "kiwix": {
+                "enabled": bool(KIWIX_TOOL_URL),
+                "archiveCount": len(ollama_kiwix),
+                "archives": ollama_kiwix,
+            },
             "error": ollama_info["error"],
         },
     }
